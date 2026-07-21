@@ -306,6 +306,11 @@
         if (type === 'load') {
           try {
             transcriber = await pipeline('automatic-speech-recognition', '${MODEL_ID}', {
+              // dtype: 'fp32' evită un bug cunoscut din transformers.js 4.2.0, unde
+              // varianta implicită quantizată (q8) eșuează la crearea sesiunii ONNX
+              // Runtime cu "Missing required scale ... MatMulNBits" pe motorul wasm.
+              // Costă un model ceva mai mare de descărcat, dar chiar funcționează.
+              dtype: 'fp32',
               progress_callback: (p) => self.postMessage({ type: 'progress', data: p }),
             });
             self.postMessage({ type: 'ready' });
