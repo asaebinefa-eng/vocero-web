@@ -1,0 +1,668 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover">
+<title>VoceRO — transcriere live</title>
+<style>
+  :root {
+    --ink: #211D17;
+    --paper: #F6F1E7;
+    --paper-raised: #FFFFFF;
+    --wire: #DDD1BC;
+    --muted: #857A68;
+    --brass: #B9812F;
+    --brass-contrast: #FFFFFF;
+    --signal: #B1472C;
+    --focus: #2F6F62;
+    --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --font-mono: ui-monospace, "Roboto Mono", "SF Mono", Consolas, "Liberation Mono", monospace;
+  }
+  [data-theme="dark"] {
+    --ink: #ECE6D9;
+    --paper: #15171B;
+    --paper-raised: #1D2126;
+    --wire: #34383F;
+    --muted: #8B93A0;
+    --brass: #E0A855;
+    --brass-contrast: #1A1204;
+    --signal: #E2795D;
+    --focus: #63C9B4;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    font-family: var(--font-ui);
+    background: var(--paper);
+    color: var(--ink);
+    transition: background-color .25s ease, color .25s ease;
+  }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+  .faceplate { height: 4px; background: var(--brass); }
+
+  header {
+    display: flex; align-items: baseline; justify-content: space-between;
+    padding: 14px 18px 10px;
+    max-width: 640px; margin: 0 auto; width: 100%;
+  }
+  .wordmark {
+    font-family: var(--font-mono); font-size: 19px; font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .eyebrow {
+    font-size: 11px; font-weight: 600; letter-spacing: .12em;
+    color: var(--muted); text-transform: uppercase;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .eyebrow .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+  .eyebrow.live { color: var(--signal); }
+  .eyebrow.live .dot { background: var(--signal); animation: blink 1.1s ease-in-out infinite; }
+  @keyframes blink { 50% { opacity: .25; } }
+
+  .theme-btn {
+    background: none; border: 1px solid var(--wire); border-radius: 8px;
+    width: 34px; height: 34px; display: grid; place-items: center;
+    color: var(--ink); cursor: pointer; margin-left: 12px; flex: none;
+  }
+  .theme-btn svg { width: 16px; height: 16px; }
+
+  main {
+    max-width: 640px; margin: 0 auto; padding: 4px 18px 24px;
+    display: flex; flex-direction: column; gap: 14px;
+  }
+
+  .scope {
+    background: var(--paper-raised);
+    border: 1px solid var(--wire);
+    border-radius: 14px;
+    padding: 10px 14px;
+  }
+  canvas#wave { width: 100%; height: 56px; display: block; }
+  .scope-label { font-size: 12px; color: var(--muted); text-align: center; margin-top: 2px; }
+
+  .transcript-wrap { position: relative; flex: 1; }
+  .transcript {
+    font-family: var(--font-mono); font-size: 15.5px; line-height: 1.7;
+    background: var(--paper-raised);
+    border: 1px solid var(--wire); border-radius: 14px;
+    padding: 16px; min-height: 34vh;
+    white-space: pre-wrap; word-wrap: break-word;
+    overflow-y: auto;
+  }
+  .transcript.is-empty::before {
+    content: attr(data-placeholder); color: var(--muted); pointer-events: none;
+  }
+  .transcript .partial { color: var(--muted); font-style: italic; }
+
+  .status-line {
+    text-align: center; font-size: 12.5px; color: var(--muted); min-height: 16px;
+    font-family: var(--font-mono);
+  }
+  .status-line.error { color: var(--signal); }
+
+  .transport { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .util { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+  button.ctrl {
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    padding: 13px 10px; border-radius: 10px; border: 1px solid var(--wire);
+    background: var(--paper-raised); color: var(--ink);
+    font-family: var(--font-ui); font-size: 14.5px; font-weight: 600;
+    cursor: pointer;
+  }
+  button.ctrl svg { width: 16px; height: 16px; flex: none; }
+  button.ctrl.primary { background: var(--brass); color: var(--brass-contrast); border-color: var(--brass); }
+  button.ctrl:disabled { opacity: .4; cursor: default; }
+  button.ctrl:active:not(:disabled) { transform: translateY(1px); }
+
+  .export-row {
+    display: flex; justify-content: center; gap: 18px;
+  }
+  .export-row button {
+    background: none; border: none; color: var(--brass); font-family: var(--font-ui);
+    font-size: 13px; font-weight: 600; cursor: pointer; padding: 4px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .eyebrow.live .dot { animation: none; }
+  }
+</style>
+</head>
+<body>
+  <div class="faceplate"></div>
+  <header>
+    <div>
+      <div class="wordmark">VoceRO</div>
+      <div class="eyebrow" id="eyebrow"><span class="dot"></span><span id="eyebrowText">pregătire</span></div>
+    </div>
+    <button class="theme-btn" id="themeToggle" aria-label="Comută tema" title="Comută tema">
+      <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12,18c-3.31,0-6-2.69-6-6s2.69-6,6-6s6,2.69,6,6S15.31,18,12,18z M12,3.5C11.72,3.5,11.5,3.72,11.5,4v2 c0,0.28,0.22,0.5,0.5,0.5s0.5-0.22,0.5-0.5V4C12.5,3.72,12.28,3.5,12,3.5z M12,17.5c-0.28,0-0.5,0.22-0.5,0.5v2 c0,0.28,0.22,0.5,0.5,0.5s0.5-0.22,0.5-0.5v-2C12.5,17.72,12.28,17.5,12,17.5z"/></svg>
+    </button>
+  </header>
+
+  <main>
+    <div class="scope">
+      <canvas id="wave"></canvas>
+      <div class="scope-label" id="micLabel">microfon oprit</div>
+    </div>
+
+    <div class="transcript-wrap">
+      <div class="transcript is-empty" id="transcript" contenteditable="true"
+           data-placeholder="Textul transcris va apărea aici pe măsură ce vorbești…"></div>
+    </div>
+
+    <div class="status-line" id="statusLine">Se încarcă modelul…</div>
+
+    <div class="transport">
+      <button class="ctrl primary" id="btnStart" disabled>
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8,5v14l11,-7z"/></svg>
+        Începe transcrierea
+      </button>
+      <button class="ctrl" id="btnStop" disabled>
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6,6h12v12H6z"/></svg>
+        Oprește
+      </button>
+    </div>
+    <div class="util">
+      <button class="ctrl" id="btnClear">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6,19c0,1.1 0.9,2 2,2h8c1.1,0 2,-0.9 2,-2V7H6v12zM19,4h-3.5l-1,-1h-5l-1,1H5v2h14V4z"/></svg>
+        Șterge
+      </button>
+      <button class="ctrl" id="btnCopy">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M16,1H4C2.9,1 2,1.9 2,3v14h2V3h12V1zM19,5H8C6.9,5 6,5.9 6,7v14c0,1.1 0.9,2 2,2h11c1.1,0 2,-0.9 2,-2V7C21,5.9 20.1,5 19,5zM19,21H8V7h11V21z"/></svg>
+        Copiază textul
+      </button>
+    </div>
+
+    <div class="export-row">
+      <button id="btnExportTxt">Exportă TXT</button>
+      <button id="btnExportPdf">Exportă PDF</button>
+    </div>
+  </main>
+
+  <!-- jsPDF — folosit doar pentru exportul PDF, 100% în browser, fără server -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+  <script type="module">
+    // =====================================================================
+    // VoceRO Web — transcriere vocală live în browser, cu Whisper local
+    // (via transformers.js / onnxruntime-web), fără cloud, fără Google.
+    //
+    // CITEȘTE ÎNAINTE DE A JUDECA DACĂ "NU MERGE":
+    // 1) Accesul la microfon (getUserMedia) necesită un context securizat:
+    //    HTTPS sau localhost. Un fișier deschis direct de pe disc (file://)
+    //    aproape sigur NU va primi acces la microfon — e o restricție de
+    //    securitate a browserului, nu un bug al acestei pagini.
+    // 2) window.storage (autosave) există doar în previzualizarea Claude.
+    //    Dacă găzduiești acest fișier singur (HTTPS), înlocuiește apelurile
+    //    către window.storage cu localStorage — vezi comentariile de mai jos.
+    // =====================================================================
+
+    const els = {
+      transcript: document.getElementById('transcript'),
+      wave: document.getElementById('wave'),
+      micLabel: document.getElementById('micLabel'),
+      eyebrow: document.getElementById('eyebrow'),
+      eyebrowText: document.getElementById('eyebrowText'),
+      statusLine: document.getElementById('statusLine'),
+      btnStart: document.getElementById('btnStart'),
+      btnStop: document.getElementById('btnStop'),
+      btnClear: document.getElementById('btnClear'),
+      btnCopy: document.getElementById('btnCopy'),
+      btnExportTxt: document.getElementById('btnExportTxt'),
+      btnExportPdf: document.getElementById('btnExportPdf'),
+      themeToggle: document.getElementById('themeToggle'),
+    };
+
+    // Orice eroare neprinsă undeva în pagină ajunge vizibilă utilizatorului,
+    // nu doar în consola de dezvoltator (utilă mai ales în previzualizări
+    // unde utilizatorul obișnuit nu deschide devtools-ul).
+    window.addEventListener('error', (e) => {
+      const msg = (e && e.message) || 'eroare necunoscută';
+      setStatus('Eroare neprinsă: ' + msg + '. Vezi nota din antetul codului despre găzduirea în afara previzualizării Claude.', true);
+      console.error('Eroare globală:', e.error || e.message, e);
+    });
+    window.addEventListener('unhandledrejection', (e) => {
+      const reason = e && e.reason;
+      const msg = (reason && reason.message) || String(reason) || 'motiv necunoscut';
+      setStatus('Promisiune nerezolvată: ' + msg + '.', true);
+      console.error('Promisiune nerezolvată:', reason);
+    });
+
+    const TARGET_SAMPLE_RATE = 16000;
+    const SILENCE_THRESHOLD = 0.015;
+    const SILENCE_TO_FINALIZE_MS = 900;
+    const MIN_SEGMENT_MS = 600;
+    const PARTIAL_INTERVAL_MS = 2000;
+    const MAX_SEGMENT_MS = 12000;
+    // Schimbă în 'onnx-community/whisper-base' pentru mai multă acuratețe
+    // (model mai mare, mai lent la descărcare și la transcriere).
+    const MODEL_ID = 'onnx-community/whisper-tiny';
+    // Font Liberation Sans, subsetat (doar Latin + diacritice romanesti: a-carons, s/t
+    // cu virgula dedesubt), incorporat direct ca sa PDF-ul exportat sa afiseze corect
+    // ă â î ș ț — fonturile standard din PDF (Helvetica) NU au aceste glife.
+    const ROMANIAN_FONT_BASE64 = "AAEAAAAOAIAAAwBgR0RFRgFmApMAAE9cAAAAHEdQT1NEdkx1AABPeAAAACBHU1VCwfXF3wAAT5gAAABIT1MvMntn++kAAE5oAAAAYGNtYXBi7Qe1AABOyAAAAFxnYXNwABgACQAAT0wAAAAQZ2x5ZvlkQSYAAADsAABEoGhlYWQLAIuwAABIeAAAADZoaGVhDZQE4gAATkQAAAAkaG10ePeAeWkAAEiwAAAFlGxvY2ElUTcWAABFrAAAAsxtYXhwAcQBsAAARYwAAAAgbmFtZQAGAAAAAE8kAAAABnBvc3T/wACWAABPLAAAACAAAgC5AAABfwWBAAMABwAAASMDMwM1MxUBZ5QYxMbCAY0D9Pp/yckAAAIAVwPGAoAFgQADAAcAAAEjAzMBIwMzAmqOFLj+eY0VuAPGAbv+RQG7AAIACQAABGkFeQAbAB8AAAEDIRUhAyMTIQMjEyM1MxMjNSETMwMhEzMDMxUhAyETA4BOAQT+5VhuVv6VVG5UyeFO/AESWW5YAWtYbljT/UBQAWpOA3X+j2z+aAGY/mgBmGwBcWwBmP5oAZj+aGz+jwFxAAMAFv9yBFIF7AAkACwAMwAAJSQDNx4BFxEuAzU0Njc1MxUeARcHLgEnER4DFRQGBxUjATQuAScRPgEBFB4BFxEEAgb+VkaqGZ+OsYdTJeHPfLvMKq4UenWzl1gu8t58AaA0Yo6Nl/1cMmNv/vwUEgFVJXd4CQHwLEZbaEmbrwmDgwmXoCFeaQv+QypGWHhRpcgLogIYQVQ3Jf4sCXQC9DtSOBwBpQ4AAAUASf/0BtQFjQALAA8AGwAnADMAAAEUBiMiJjU0NjMyFgEjATMlMhYVFAYjIiY1NDYBNCYjIgYVFBYzMjYBNCYjIgYVFBYzMjYG1KKenJ+ZpqSY+zubA5qd+9+fmp+enp+aBV1NW1tRT1tYUvvwTFpeUFBcV1EBstfn4d3k3+X9cAWBDODe2ero29/f/CWzoZ62q6WnAsawop+zraWoAAADAEj/7AU2BYkAIwAvADkAAAUiJw4BIyImNRAlLgE1NDYzMhYVFAYHFhc2NxcGBxYzMjcVBgE0JiMiBhUUFz4CAyYnBhUUFjMyNgSpsXlLwGnX7AFXITC3qJe5t+JvtnE6kT+VYHBHLjj+Z2RWYGRBg3s/SsZ57JuGR44Mf0FGz7gBFpc+qkaWpZiEdrhazc+m9Cv53GIQhxYEeUhbZ1tygjVOWvyi6t9kyXmNNwABAGgDxgEgBYEAAwAAASMDMwEKjRW4A8YBuwAAAQB//lgCngXMAA4AABMQEjczBgIREBIXIyYCEX+1vK67r629rr20AhQBIQHMy9D+LP7q/uv+LtPMAc0BHwABAAz+WAIrBcwADgAAARACByM2EhEQAiczFhIRAiu1vK68rq+7rr20AhD+3/40y9IB0QEXARcB0tHM/jP+4QAAAQAhArIC/QWBAA4AAAElFwUXBwsBJzclNwUDMwHIAQgt/ua5d5acd73+6C0BCwyIBFpnhEn6SAEC/wBI+EmGawEpAAABAGQAtARHBJ4ACwAAAREjESE1IREzESEVAp+T/lgBqJMBqAJg/lQBrJIBrP5UkgABALj++gGBANsACQAAJRUUBgcjNjUjNQGBJih7XljbqGqOQYh+2wAAAQBbAdACTwJwAAMAABM1IRVbAfQB0KCgAAABALsAAAF+ANsAAwAAMzUzFbvD29sAAQAA/+wCOQXMAAMAABUBMwEBm57+aRQF4PogAAIAUP/sBCMFlgALABcAAAEQAiMiAhEQEiEyEgMQAiMiAhEQEjMyEgQj+fPz9O0BAPntt42ippGToJ+UAsH+n/6MAXIBYwFrAWr+kv6ZATEBEv7y/sv+1P7qARwAAQCcAAAEDwWBAAoAADM1IREFNSUzESEVnAFn/sIBTaYBV5kEPOOq5fsYmQABAGcAAAQMBZYAHgAAMzU+BTU0JiMiBgcnPgEzMhYVFA4BBw4BByEVZzOTop+AT4h5c5UNuBT3wtXlS5TRc4geAt9/dbORfHyIVnSAfXERqcjJuVKioqpel0aZAAEATv/sBBkFlgAoAAABFAYjIiYnNxYhMjY1NCYrATUzMjY1NCYjIgYHJz4BMzIWFRQGBxUeAQQZ+ObW/xi6JAEPiJuxp2ZilKOFg3eTDLUU98LU65eQnrABhcPWwb0R+oaEc4GcgXJxg3pvDq3CxbCHqR4EEbIAAAIALwAABDcFgQAKABIAAAERIxEhNQEzETMVAQ4BBwEPASEDcar9aAKFvcb+kAI0Df6XNhAB8gE//sEBP4wDtvxMjgN3Bl4T/exKFAABAFL/7AQdBYEAHAAAARQAIyImJzcWMzI2NTQmIyIGByMTIRUhAzYzMhYEHf7368XyILY57JGkpYxJfj+wLwMh/YMbda7Q9wHL3/8ArKMV0a+ZhaQuNwL2mf5BWvQAAgBo/+wEGQWWABYAIgAAARQCIyICERAAMyATByYjIgIRPgEzMhYHNCYjIgYVFBYzMjYEGfLV7vwBBvIBP1OsNbOaqTGyc8Plt5aGfpuhfoKUAc3f/v4BYgFSAW4BiP7hH6z+4f7wW1/01pmmk4Gj0K8AAQBpAAAEDAWBAAsAAAEKAhUjEBIBITUhBAzYslm85QEM/QsDowTv/rb+iv6UwwEOAlUBhZkAAwBZ/+wEGgWWABkAJAAvAAABFAYjIiY1NDY3NS4BNTQ2MzIWFRQGBxUeAQM0ISIGFRQWMzI2EzQmIyIGFRAhMjYEGvjo4v+ee3OF8cvQ8YZ0h5be/vp/hYl9f4UjnI2JmgEpk5ABicPa1sWKvBQEG7R5ocjEp3m0FwQWuQIN73h3eX91/fyDhY99/t2NAAIAYP/sBBIFlgAXACQAAAEQACMiJic3FjMyEhMOASMiAjU0NjMyEgc0JiMiBhUUFjMyPgEEEv739aXHK6w2uJuqBCjCdL7k+N3r8sScg4KWloBOhk0C3f6V/nqLmxuwASABC1ptAQTX3f3+pK+qz7GXmrNHggACALsAAAF+BDoAAwAHAAATNTMVAzUzFbvDw8MDa8/P/JXPzwACALj++gGBBDoACQANAAAlFRQGByM2NSM1ETUzFQGBJih7XljDz5xqjkGIfs8CnM/PAAEAZQCaBEgEqgAGAAATNQEVCQEVZQPj/KYDWgI7zQGimv6S/pGZAAACAGQBWARHA+wAAwAHAAATNSEVATUhFWQD4/wdA+MDWJSU/gCUlAAAAQBlAJoESASqAAYAADc1CQE1ARVlA1r8pgPjmpkBbwFumv5ezQACAFQAAAQnBZYAHgAiAAABFA4BDwEOAQcjPgc1NCYjIgYHJzYkMzIEATUzFQQnLFJdUEhGAa8CJz5OUE08JZuMjKQOuBoBBNbfAQD9j8MECEt2ZEQ7NHNERWhQPzk5Rlg7coSMegzG1NP7PcnJAAIAof7lB24FzAA/AE4AAAEUAgYjIiY1NyMOASMiJjU0EjYzMhczNzMDBhUUMzI+ATU0AiQjIgQCFRQSBDMyJDcXBgQjIiQCNRASACEyBBIFNCYjIg4BFRQWMzI2NzYHbnPNf2NsAwZCw3GdrYHojdtSBiecdCVRUIdOmv7ewvL+jNSdASnGkQEqoDeR/q2u8f6Xv/kBugES8QFeuf2ihG5lnVpfY33QKBcC87r+06RYWEZ7e8y1pAEaprag/gakWV6K8pOzARWV1v5t+sH+2Z5LV3BXW78BYeYBGAHKAP+1/rbiZn1/4YN4iNKdXAACAAQAAAVSBYEABwAQAAAhAyEDIwEzCQEHBgcDIQMmJwSPof1+osYCP9kCNv1bCRkxtAIPtRwcAZz+ZAWB+n8E8RxTgv4xAdFFVwAAAwCoAAAE6gWBAA0AFgAeAAABFAQjIREhIBEUBgceAQE0JiMhESEyNhM0KQERITI2BOr+7vT9xAIAAfCMgKi2/u6clP6/AUGZl1H+ov6cAXOvoAGNvNEFgf6qfaodFLkB+nJi/kJz/f/5/gSCAAABAGj/7AV5BZYAGQAAASIAERAAMyATFwYEIyIkAjUQACEyBBcHLgEDGOr+/AEP5wEolZxX/sXQ1f7JowFsAULhAS5HtTHZBPr+0/76/v3+xQElTra+sQFJ4QFRAX6wrTx7ggAAAgCoAAAFZQWBAAkAEwAAARQCBCMhESEgAAMQACkBESEyNhIFZar+yMz98QHSAWYBhcD+4f7w/vEBOpvrfgLP2v65rgWB/pn+tQEGARP7sYgBAAAAAQCoAAAE/gWBAAsAADMRIRUhESEVIREhFagELfySAzL8zgOXBYGc/jya/hWcAAEAqAAABJEFgQAJAAABESEVIREjESEVAWcDEvzuvwPpBOX99J79xQWBnAAAAQBn/+wFoAWWAB4AABMQACEyBBcHLgEjIgAREAAzMjY3NSE1IREGBCMiJAJnAXABTeoBJE+2PNOd9P7+ARLyiu9K/lsCVXD+u77d/sCpAscBVwF4nq42eG7+2f70/vX+y1RI/qD+GnJ9sAFLAAABAKgAAAUgBYEACwAAIREhESMRMxEhETMRBGH9Br+/Avq/Ao39cwWB/awCVPp/AAABAL0AAAF8BYEAAwAAMxEzEb2/BYH6fwABACD/7ANoBYEAEAAABSADNx4BMzI2NREhNSERFAYByf6aQ7sSfl9oeP7xAc3eFAFyH3SCj4oDRZz8I83rAAEAqAAABT8FgQALAAAhAQcRIxEzEQEzCQEEUv3NuL+/Aqfh/agCqAKojP3kBYH9PgLC/Zz84wAAAQCoAAAELwWBAAUAADMRMxEhFai/AsgFgfsbnAAAAQCoAAAGAgWBABoAACERNDcGBwEjAS8BHwERIxEzAR4BFz4BNwEzEQVWCTEn/pSG/o84IQMEqvsBdxQlBggzCQFw9QOsnJCzZfxAA8Cqbm+9/FQFgfwvO4ceKKMVA9H6fwABAKgAAAUgBYEADQAAIQEfAREjETMBJjURMxEEOv0OBQWq3gL6DKwEsGGn/FgFgftIxFgDnPp/AAIAYf/sBdcFlgAOABoAAAEUAgQjIiQCNRAAITIEEgcQACMiABEQADMyAAXXqf7E19n+xaYBcgFK1wE8p8P++fDy/vgBC+30AQUCx93+tLKwAU3eAVIBfav+ut4BBwEs/tj+9f73/skBLQACAKgAAATqBYEACgARAAABFAQjIREjESEyBAcQKQERISAE6v774P5ivwJR7QEEwP64/oUBgwFAA9nI7P3bBYHezAER/dQAAgBh/n0F1wWWABgAJAAAARAABR4BMzI3FQYjIiYnJiQCNRAAITIEEgcQACMiABEQADMyAAXX/tT+9SmFZjc8XVWXwz7G/uGXAXIBStcBPKfD/vnw8v74AQvt9AEFAsf+1v6AI35wDYYWq8gKtQFD1QFSAX2r/rreAQcBLP7Y/vX+9/7JAS0AAAIAqAAABWgFgQANABYAACEBIREjESEyBBUUBgcBAzQmIyERITI2BIz+kv5JvwKX7gEDt6EBkPinnf47Ac2XpQJJ/bcFgdW+ndYc/aED7HuB/fiNAAEAXf/sBPgFlgAtAAABFAQhIAM3HgEzMjY1NC4CJy4DNTQkITIWFwcuASMiBhUUHgEXHgUE+P7P/uv9/VK5INCzuck/cp5gp61kNQEVAQLw/jO8H66aqbJFgsJBgXZnTCsBhcPWAWYlf3d/e0VWOCYWJUpbek+1xJOxIXBlcG9BVTsrDx8rOlRyAAEALgAABLQFgQAHAAABESMRITUhFQLQvv4cBIYE5fsbBOWcnAAAAQCe/+wFKQWBABMAAAUiJCY1ETMRFBYzMjY1ETMRFAYEAtut/v6Ov8S5vtO+kf73FH7wpgOB/I/ByM/HA2T8kav4gwABAAkAAAVNBYEACAAAISMBMwEXNwEzAw7G/cHJAYZUVAGEyQWB/CD5+QPgAAEACQAAB4YFgQAZAAAhIwMmJw4BAyMBMxMWFzYSEzMTFhc3PgEBMwXn5PQYLhok/+T+Ycf9LSYYP/a39TggCRsiAQjHA39U2XSc/GQFgfyBqLJuAQQDZ/yT15Ujc5EDsgAAAQAuAAAFKwWBAAsAACEJASMJATMJATMJAQRY/ln+UNMCGP4R0wGIAX3T/h4CCwJo/ZgC3AKl/dcCKf1i/R0AAAEALQAABSkFgQAIAAABESMRATMJATMDCb794tIBrQGr0gJI/bgCSAM5/WECnwABAEEAAASjBYEACQAAKQE1ASE1IRUBIQSj+54DWvzvA+r8pgOJjwRWnIv7pgAAAQCS/lcCKQXMAAcAABMRIRUjETMVkgGX6en+Vwd1gfmNgQAAAQAA/+wCOQXMAAMAAAUBMwEBl/5pngGbFAXg+iAAAQAQ/lcBpwXMAAcAABM1MxEjNSEREOnpAZf+V4EGc4H4iwAAAQAKAqEDtwWBAAYAAAkCIwEzAQMT/sv+zqIBcMsBcgKhAnn9hwLg/SAAAf/h/mkEiv7rAAMAAAM1IRUfBKn+aYKCAAABAGoEsQISBeQABQAACQE1MxMVAbT+ts/ZBLEBFh3+4RQAAgBX/+wEcwROACMAMAAABSImNTQ2PwE1NCYjIgYHJxIhMhYVERQWMzI3FQYjIiYnIw4BJzI+AT0BBw4CFRQWAZ6jpN3283B4eW4LvC4BhMzOKjsaIURHZFsGBkW3WmOaWcV/g0ZfFKyWqLQGBDuEclJaEQEku7H+LlBRB3AQaXB8Z4danVNZBAIwZFFYYAAAAgCE/+wEHQXMABcAIwAAARAhIiYnIxQGByM2NREzERQHMz4BMzISAzQmIyIGFRQWMzI2BB3+cnujMwIIAq4GtAQEMqV6zcG9eIeYi4iZiHkCIv3KWWMffwo2qQTt/llBWGha/uz+4uPE0OLVy8kAAAEAV//sA8oETgAZAAABFBYzMjY3Fw4BIyICERASMzIWFwcuASMiBgETiIlggQ+2FeCs4+/w4KbbHLkOcmmPgAIi2NBobAycugEfARMBEQEfrJcOWmq+AAACAFb/7APvBcwAFgAiAAAlDgEjIgIRECEyFhczJxEzERQXIy4BNQEUFjMyNjU0JiMiBgM1MqV6zcEBjnukMgICtAasAwf92niHmYqKl4h5rmhaARQBGAI2WmJ5AcH7E6k2EHQqAXDjxNTf18jJAAIAV//sBBgETgASABkAAAEUFjMyNjcXAiEiAhEQEjMgERUnLgEjIgYHARSalHWNGZ5h/qjw+/vpAd26D5CHg5kGAfe6yl5ILf8AAR4BGgEMAR79wRiKq52vmQAAAQAdAAACPAXKABUAAAERIxEjNTM1NDYzMhcVJiMiBh0BMxUBabSYmIKGSzQtI0U+0wO3/EkDt4N6lIIMiQhGXGGDAAACAFb+VwPvBEsAIAAuAAABIiYnNx4BMyARNSMOASMiAhEQEjMyFhczNDY3MwYVERADNC4BIyIGFRQWMzI+AQIksdIetRJ7ZAENAjOyd8e7yc1zqS4CCASrBrNIg1OKfnaPVYRI/leLgBpLUQE7rmhpAQgBGwEfARFpYR6UBzaq/MX+OAPGhL9lyODewmS7AAABAI4AAAPuBcwAGAAAAT4BMzIWFREjETQuASMiBhURIxEzERQGBwE9OqN9sKe1KmBVf5m0tAcBA4FqY6/O/S8CrnJvNLCV/YIFzP5+PYIKAAIAiQAAAT0FzAADAAcAABM1MxUDETMRibS0tAUgrKz64AQ6+8YAAv/O/lcBPQXMAAMAEAAAEzUzFREUBiMiJzUXMjY1ETOJtHh4TTI+RTi0BSCsrPpamYoJiwZIaASlAAEAigAABAMFzAALAAAhAQcRIxEzEQEzCQEDMP6ShLS0AdvT/kkBzgHubf5/Bcz8YQIN/i/9lwAAAQCKAAABPgXMAAMAADMRMxGKtAXM+jQAAQCIAAAGIwROACkAACERNCYjIgYVESMRNCczHgIXMz4BMzIWFzM+ATMyFhURIxE0JiMiBhURAwBWcHOGswaqAQIDAgM6lmx7jxwDOJ9xpJWyVnB2gwKunXiwoP2NA1O9KgUsOU9zWmJrbWCyy/0vAq6deK+h/Y0AAQCIAAAD7gROABoAACERNC4BIyIGFREjETQnMx4CFzM+ATMyFhURAzkqXFmClrQGqgECAwIDPqN5sqUCrmt2NLKe/Y0DU70qBSw5T3Bdscz9LwAAAgBW/+wEHQROAAoAFgAAARACIyICERAhMhIDNCYjIgYVFBYzMjYEHfru7fIB5fjqvYWdno2LlaKLAh7+5P7qASEBEQIw/u/+4eDLz9zW19AAAAIAhP5XBB0ETQAXACQAAAEQISInIxYVESMRNCczHgIVMz4BMzISAzQmIyIOARUUFjMyNgQd/nL6VgUEtAauAQQFBDCegcjGvXqFa3k/iJmGewIi/cq8CKL+WQUGpzYEMWYTZF3+9P7d4sJav5nVysUAAAIAVv5XA/AETgAWACIAAAUiAhEQITIWFzM0NjczBhURIxE3Iw4BEzQmIyIGFRQWMzI2AeTOwAGOe6A2AggErQe0BAI2ntKKl4l4eYaZihQBFgEWAjZXZR6TBTvs+zYBt6RrWwI+08zM3+PE2gAAAQCIAAACiAROABMAADMRNCczFhUzPgEzMhcVJiMiBhURjgaqCAQrcGYkJSQ8cHYDPnKKuCWLZgqlCsG0/cwAAAEAOf/sA7YESwAqAAABFAYjIiYnNx4BMzI2NTQmLwEuAjU0NjMyFhcHLgEjIgYVFB4BFx4DA7bn0MrbIZ8XkICJf1higZuDStPKs9Mcog+Dbnp0MF6Xj35JKAErmaaFjR9XUVRUQFAaIihNblCUm36LFEhNSksuPColJD1KYQAAAQAf//ACKgUsABQAACUGIyI1ESM1MzczFTMVIxEUFjMyNwIqWV3YfYQ1eMjIMz8kRAgY9QLSg/Lyg/1VTj8OAAEAhf/sA+sEOgAaAAABERQeATMyNjURMxEUFyMuAicjDgEjIiY1EQE6KlxZgpa0BqoBAgMCAz6jebKlBDr9Umt2NLKeAnP8rb0qBSw5T3BdscwC0QAAAQAHAAAD+QQ6AAoAACEjATMTFhc/ARMzAmXV/nfA7g04Iyf2vwQ6/UAoxXV2AsIAAf/9AAAFzAQ6ABQAACEjAycOAQMjATMTFhc3EzMTFzcTMwSW0b0kCSa50P7RsrcHJBHiwb0uH82wAv2pLan9MAQ6/SEYrkoDW/0ZvosDGgABABcAAAPqBDoACwAAIQkBIwkBMwkBMwkBAyH+3f7bwgGB/pHHAQ4BDMn+kQGGAbz+RAIsAg7+WwGl/fT90gAAAQAF/lcD/AQ6ABYAABMiJzUWMzI/AQEzEx4CFzcTMwEOAr9KMiYuqGIR/lPA5AUOTANG7b7+YEN0jf5XC4cG9ysENf2qDifeDcUCsfvGralTAAEAUwAAA5oEOgAJAAAzNQEhNSEVASEVUwJd/cUDEP2iAnOJAyaLifzaiwAAAQAi/lcCiAXMACMAAAEiJjURNCYnNT4BNRE0NjsBFSMiBhURFAYHFR4BFREUFjsBFQIBf4lpbm1qhYOHP1tNalhZaU1bP/5XmosBaXVzBX8Ec3UBao2YgWts/pxeiRUCFYhh/ptqbYEAAAEAt/5OAV0FzAADAAATETMRt6b+Tgd++IIAAQAi/lcChwXMACMAABMyNjURNDY3NS4BNRE0JisBNTMyFhURFBYXFQ4BFREUBisBNV5bT2hZVmtPWzyEg4Vqb3BpiX+E/thtagFlYogUAhSHYQFkbGuBmI3+lnR0BH8EdHX+l4qbgQABAFwCKQRQAycAFgAAASImJyYjIgYHNTYzMhYXHgEzMjcVDgEDTEWRSYFYQ3RBb5g0f4IfeC2Ccjp1AiksGi0pL49UGi4MIVyVKib//wAAAAAAAAAAEAYAAQAAAAIA8v65AbgEOgADAAcAAAEzEyMTFSM1AQqUGMTGwgKt/AwFgcnJAAACAIf/4QP6BYEAHQAmAAAlJgIRNBI3NTMVHgEXByYnJicDNjc2NxcOAQcVKwERBgcGFRQXFhcCGsfMzMd8j7QbuQ45JTkBNSpAELYTvpMBe2QzQEQ1XokSAR0BAf0BHxGbmw+miw5aNSIM/McMITRsDJC2DqgEdxBLX+HYaFESAAEAOgAABFAFlgAlAAABDgEjITU+AT0BIzUzETQ2MzIWFwcuASMiBhURIRUhFRQGByEyNwRQEbCQ/UZZVrq6zsSTyCKuFW9HcnABmP5oXE0B464dATeWoZouoHmQgQEYw8l5bTlAS3N9/uCBfne6KbAAAAIAcQDhBAIEcwAbACcAABM0Nyc3FzYzMhc3FwcWFRQHFwcnBiMiJwcnNyY3FBYzMjY1NCYjIgaJTmRoY3KMiXJhaGBQUmRmZXKJj21pZmZOmqZzcqancXGoAqyKcmRnZVJQYWlgdYeKcmRpZU5QaWlmcox1o6J2daSjAAAB//4AAAR2BYEAFgAAASEVIRUhFSERIxEhNSE3ITUhATMJATMC0AFB/oEBf/6Bsv6DAX0C/oEBQP5bxwFzAXfHAsV9mn/+0QEvf5p9Arz9eQKHAAACALf+TgFdBcwAAwAHAAATETMRAxEzEbempqYCwgMK/Pb7jAML/PUAAgBz/1QEAAXMADMAQAAAATIWFwcmIyIGFRQeARceAhUUBgceARUUBiMiJic3HgEzMjY1NC4BJy4BNTQ2Ny4BNTQ2ATQmJw4BFRQeARc+AQJMrdUboRvhfYE8b4KTnFZ3ZHBl59LR2yKhFIiRiJFCe5fCq3tpYG/TAeGLsG2BO2+Bd4cFzIV/FJZPRzBGNB8jU3ZRY5YYMIFblKmFix9aUlhSOU06JS2ccFmUHiCGVoub/MtIaCkGalQxSTYhAmUAAgAtBMMCWgV7AAMABwAAATUzFSE1MxUBt6P906UEw7i4uLgAAwAf//AFxQWWAA8AHwA3AAABFAIEIyIkAjU0EiQzMgQSBzQCJCMiBAIVFBIEMzIkEiUUFjMyNxcOASMiJjU0NjMyFwcuASMiBgXFwf6vwcX+rbvCAVDBwgFRwFyo/tuqqP7cqKkBIqmpASao/ImOfZ5Lcz6pdbzQyL30YHIgdEx/hwLDwf6vwckBTb3BAVDCw/6ywqkBIaqp/tynqf7cqKgBJKubq5wjeWjizMvd0SFFRKEAAgAaAosC/QWYACMALQAAASImNTQ2PwE1NCYjIgYHJz4BMzIWFREUFjMyNxUGIyImJyMGJzI2PQEHDgEVFAEEbH6dm7JGUUNRCZUQn4GRlxwjExgxIklRBARJlFp/inZUAot0Z3R8AgQ8UUo7TApqeH19/sw6MghoDUxBk292T0EEBkJBeQACAFMAjQQgA6wACAARAAAlATUBMxUJARUhATUBMxUJARUDdv6uAVKo/q4BVP2D/rABUKf+sQFRjQFtPwFzH/6M/pEdAW0/AXMf/oz+kR0AAAEAZAC0BEcC8gAFAAAlESE1IREDtvyuA+O0AayS/cL//wBbAdACTwJwEAYADgAAAAQAH//wBcUFlgAPAB8ALQA2AAABFAIEIyIkAjU0EiQzMgQSBzQCJCMiBAIVFBIEMzIkEgUDIxEjESEyFhUUBgcTAzQmKwERMzI2BcXB/q/Bxf6tu8IBUMHCAVHAXKj+26qo/tyoqQEiqakBJqj+UsehfwEzjpdoVd2fX1GqtlBUAsPB/q/ByQFNvcEBUMLD/rLCqQEhqqn+3Kep/tyoqAEk+QFQ/rADP35vZnsT/qICUEVI/tNVAAAB/+8FrAR8BgoAAwAAASE1IQR8+3MEjQWsXgAAAgB6A1wCuAWWAAsAFwAAARQGIyImNTQ2MzIWBzQmIyIGFRQWMzI2Aripdnapp3h4p21nS0tnaUlKaAR5d6aodXWopndMaGpKSmppAAIAQQAABCQEwwALAA8AAAERIxEhNSERMxEhFQE1IRUCfJP+WAGokwGo/B0D4wKo/nUBi5EBiv52kf1YkZEAAQApAjMCgwWNABsAABMnPgE3PgE1NCYjIgYHJz4BMzIWFRQHDgEHIRUrAh+Ba2FYR0pEWAiFDaGBf5W8emQUAbsCM2dFg0pEcDo+S0lECGuEe26TilpcLXEAAQAbAicCggWNACUAAAEUBiMgJzcWMzI1NCsBNTMyNjU0JiMiBgcnPgEzMhYVFAYHFR4BAoKbjv7iIIgSpKC9PTlQXEpHRFQGhw2df4KUVlpbagMbdIDjDYiUiW1IQTxFRkEMbXh3YktuFAIJaQABAEgEsQHwBeQABQAAEzUTMxUBSNnP/rYEsRQBHx3+6gAAAQCM/lcEbQQ6AB4AABMRMxEUFjMyNjURMxEUFjMyNxUGIyImJyMGIyImJxGMtWt3gJK0JCoZHUEwW18FA2rBQ20f/lcF4/1SiouuogJz/NBMRQiBFF5kwikm/hwAAAEAUP74A/UFgQAPAAABESMRIxEjESImNTQ2MyEVA3Rw2XGowsWtAjMFG/ndBiP53QO+uaqpv2b//wDzAb4BtgKaEAYBWTgAAAEAd/5OAeMAAAASAAAFFCEiJzUWMzI1NCMiBzczBx4BAeP+7jkhMSWThSsOQWsnXl79tQRiBlFNArZkA1EAAQBQAjMCfQWBAAoAABM1MxEHNTczETMVUNPK0nvXAjNrAmyKeIn9HWsAAgAbAosC0wWYAAoAFgAAARQGIyImNTQ2MyADNCYjIgYVFBYzMjYC07CvqLGyqwFblVtobFxbZW9cBBK8y8m+vcn+epqDh5aRjYoAAAIAUwCNBCADrAAIABEAACUjNQkBNTMBFQEjNQkBNTMBFQLOqAFS/rCmAVL83aoBUv6wqAFPjR0BbwF0H/6NP/6THQFvAXQf/o0/AP//ADj/3AbCBYEQJgB56AAQJwFXAvkAABAHAVgDuP3P//8AOAAABnUFgRAmAHnoABAnAVcC+QAAEAcAcgPy/c///wBJ/9wGwgWNECcBVwMNAAAQJwFYA7j9zxAGAHMuAAACAIP+pARWBDoAHgAiAAA3ND4BPwE+ATczDgcVFBYzMjY3FwYEIyIkARUjNYMsUl1RR0YBrwInPk5QTTwlm4yMpA64Gv781t//AAJxwzJLdmREOzRzREVoUD85OUZYO3KEjHoMxtTTBMPJyf//AAQAAAVSBvASJgAiAAAQBwFdAU4AAP//AAQAAAVSBvASJgAiAAAQBwFeAdsAAP//AAQAAAVSBv4SJgAiAAAQBwFfAWAAAP//AAQAAAVSBwYSJgAiAAAQBwFiAV4AAP//AAQAAAVSBrISJgAiAAAQBwFhAWwAAP//AAQAAAVSBvsSJgAiAAAQBwFJAYkAiAACABgAAAeoBYEADwAUAAAhESEDIwEhFSERIRUhESEVASMHASEDyf3cxscCrgS5/QkCu/1FAyD8IZcc/tUB3gGc/mQFgZz+PJr+FZwE7j/9ggD//wBo/k4FeQWWEiYAJAAAEAcAeAH+AAD//wCoAAAE/gbwEiYAJgAAEAcBXQE/AAD//wCoAAAE/gbwEiYAJgAAEAcBXgHfAAD//wCoAAAE/gb+EiYAJgAAEAcBXwF3AAD//wCoAAAE/gayEiYAJgAAEAcBYQF5AAD//wAJAAABsQbwEiYAKgAAEAYBXZ8A//8AjgAAAjYG8BImACoAABAGAV5GAP///9IAAAJoBv4SJgAqAAAQBgFf0gD//wAHAAACNAayEiYAKgAAEAYBYdoAAAIADgAABWUFgQANABsAABMzESEgABEUAgQjIREjJRAAKQERIRUhESEyNhIOmgHSAWYBhar+yMz98ZoEl/7h/vD+8QGW/moBOpvrfgMhAmD+mf612v65rgKHSAEGARP+OZr+EogBAAD//wCoAAAFIAcGEiYALwAAEAcBYgGhAAD//wBh/+wF1wbwEiYAMAAAEAcBXQG2AAD//wBh/+wF1wbwEiYAMAAAEAcBXgIlAAD//wBh/+wF1wb+EiYAMAAAEAcBXwHVAAD//wBh/+wF1wcGEiYAMAAAEAcBYgHBAAD//wBh/+wF1wayEiYAMAAAEAcBYQHXAAAAAQCOAOEEHwRzAAsAABMJATcJARcJAQcJAY4BYv6gaAFeAV5p/qIBYGb+n/6cAUoBYgFgZ/6fAV9p/qT+oGkBYf6dAAADAEf/ywX0BboAFAAcACQAAAEUAgQjIicHIzcmERAAITIXNzMHFgM0JwEWMzIAARQXASYjIgAF16n+xNf2qHi+yK4BcgFK96d5wMmsw2L9O3q09AEF/A9lAsN8svL++ALH3f60snCR8cABSwFSAX1ukvK+/r3gkPyrWwEtARPllQNVWP7Y//8Anv/sBSkG8BImADYAABAHAV0BjQAA//8Anv/sBSkG8BImADYAABAHAV4B7QAA//8Anv/sBSkG/hImADYAABAHAV8BmAAA//8Anv/sBSkGshImADYAABAHAWEBngAA//8ALQAABSkG8BImADoAABAHAV4B0AAAAAIAqAAABOoFgQANABYAAAEUDgEjIREjETMVITIEBzQmIyERITI2BOp025b+Yr+/AZLvAQLApKT+hQGDmacC34DHb/7XBYH83syGlf3AmwAAAQCO/+wEjwXMADEAAAEUBiMiLwEeATMyNjU0JicuATU0Njc+ATU0JiMiBhURIxE0NjMyFhUUBw4BFRQeARcWBI+8qqtwAjSgRVxiVWFcWzk2OjWGbZSLtOvovuFxTyI3UjC4ASeWpTGkHShWT0BmOjaEVj1kLTBUMk1doKL8AwQD4+ahiI9nSDEdJjs5IHz//wBX/+wEcwXkEiYAQgAAEAcAQQC8AAD//wBX/+wEcwXkEiYAQgAAEAcAdAFUAAD//wBX/+wEcwXTEiYAQgAAEAcBRADaAAD//wBX/+wEcwW9EiYAQgAAEAcBSwD1AAD//wBX/+wEcwV7EiYAQgAAEAcAaADrAAD//wBX/+wEcwZzEiYAQgAAEAcBSQEIAAAAAwBC/+wGwgROACcANAA7AAABFR4BMzI2NxcCISADDgEjIiY1NDY/ATU0JiMiBgcnEiEyFzYzIBEVJQcOAhUUFjMyPgE1JS4BIyIGBwPIApaMdY0ZnmH+qP6/Zk/Skqep7vLwb3l+cQ28LgGO+mN25AHd/FDDhY1CZF1mmVcC9g+Qh3+TBgH3EbW+Xkgt/wABAYx1rJausAQEO4dvUFwRASSLi/3BGB8EAzVlSldhWZtWxKudq50A//8AV/5OA8oEThImAEQAABAHAHgBDAAA//8AV//sBBgF5BImAEYAABAHAEEA3QAA//8AV//sBBgF5BImAEYAABAHAHQBcAAA//8AV//sBBgF0xImAEYAABAHAUQA9QAA//8AV//sBBgFexImAEYAABAHAGgA+AAA//8ACgAAAbIF5BImAPEAABAGAEGgAP//AIcAAAIvBeQSJgDxAAAQBgB0PwD////TAAACaQXTEiYA8QAAEAYBRNMA//8ACAAAAjUFexImAPEAABAGAGjbAAACAFb/7AQnBeoAGwAnAAAFIgI1NDYzMhcmJwU1NyYnMxYXJQ8BFhIdARACEzQmIyIGFRQWMzI2Ajbo+PjviV5tff7T2m2F0VBaATIB06uu+TyNnJ2RkJGhlRQBAvP0/jvZcoVyXldHJEKEcFyc/mroBv77/vMB9cCtrr++sq8A//8AjAAAA/IFvRImAE8EABAHAUsA9QAA//8AVv/sBB0F5BImAFAAABAHAEEA3wAA//8AVv/sBB0F5BImAFAAABAHAHQBZwAA//8AVv/sBB0F0xImAFAAABAHAUQA8AAA//8AVv/sBB0FvRImAFAAABAHAUsA9wAA//8AVv/sBB0FexImAFAAABAHAGgA+gAAAAMAQQDfBCQEdQADAAcACwAAATUzFQE1IRUBNTMVAd6o/bsD4/26qAO+t7f+opKS/n+3twADACz/2gS0BFwAEgAaACIAAAEQAiMiJwcjNyY1ECEyFzczBxYHNCcBFjMyNiUUFwEmIyIGBFj67sN2ZKe4UwHlyXNbp61RvRf+HUSJoov9sxgB4kOMno0CHv7k/upidNaK5AIwW2nJhfCBXP3OWNDdglUCMVHPAP//AIv/7APxBeQSJgBWBgAQBwBBAOwAAP//AIv/7APxBeQSJgBWBgAQBwB0AVcAAP//AIv/7APxBdMSJgBWBgAQBwFEAO8AAP//AIv/7APxBXsSJgBWBgAQBwBoAO0AAP//AAX+VwP8BeQSJgBaAAAQBwB0ARsAAAACAIr+VwQdBcwAFAAhAAATMxEUBzM+ATMyEhEQISInIxYVESMBNCYjIg4BFRQWMzI2irQEBjCegcjG/nL6VgUEtALWeoVreT+ImYZ7Bcz+WUFYZF3+9P7h/cq8CKL+WQPH4sJav5nVysX//wAF/lcD/AV7EiYAWgAAEAcAaAC7AAD//wAEAAAFUgacEiYAIgAAEAcBRgFoAUn//wBX/+wEcwVTEiYAQgAAEAcBRgDpAAD//wAEAAAFUgbzEiYAIgAAEAcBZAF5AAD//wBX/+wEcwXmEiYAQgAAEAcBRwEHAAD//wAE/mAFYwWBEiYAIgAAEAcBSgO1AAv//wBX/lUEcwROEiYAQgAAEAcBSgLFAAD//wBo/+wFeQbwEiYAJAAAEAcBXgJTAAD//wBX/+wDygXkEiYARAAAEAcAdAFnAAD//wBo/+wFeQb+EiYAJAAAEAcBXwHMAAD//wBX/+wDygXTEiYARAAAEAcBRADQAAD//wBo/+wFeQbxEiYAJAAAEAcBSAIiASX//wBX/+wDygXMEiYARAAAEAcBSAEsAAD//wBo/+wFeQb+EiYAJAAAEAcBYAHMAAD//wBX/+wDygXTEiYARAAAEAcBRQDWAAD//wCoAAAFZQb+EiYAJQAAEAcBYAFmAAD//wBW/+wE/wXMECYARQAAEAcBWwO6AEv//wAOAAAFZQWBEgYAkAAAAAIAVv/sBG0FzAAeACoAACUOASMiAhEQITIWFzMnNSE1ITUzFTMVIxEUFyMuATUBFBYzMjY1NCYjIgYDNTKles3BAY57pDICAv7UASy0hIQGrAMH/dp4h5mKipeIea5oWgEUARgCNlpieauDk5OD/CmpNhB0KgFw48TU39fIyQD//wCoAAAE/gacEiYAJgAAEAcBRgF6AUn//wBX/+wEGAVTEiYARgAAEAcBRgD1AAD//wCoAAAE/gbzEiYAJgAAEAcBZAGJAAD//wBX/+wEGAXmEiYARgAAEAcBRwEQAAD//wCoAAAE/gbxEiYAJgAAEAcBSAHJASX//wBX/+wEGAXMEiYARgAAEAcBSAFEAAD//wCo/lUE/gWBEiYAJgAAEAcBSgNQAAD//wBX/lUEGAROEiYARgAAEAcBSgF9AAD//wCoAAAE/gb+EiYAJgAAEAcBYAFvAAD//wBX/+wEGAXTEiYARgAAEAcBRQDqAAD//wBn/+wFoAb+EiYAKAAAEAcBXwHbAAD//wBW/lcD7wXTEiYASAAAEAcBRADYAAD//wBn/+wFoAbzEiYAKAAAEAcBZAH2AAD//wBW/lcD7wXmEiYASAAAEAcBRwD5AAD//wBn/+wFoAbxEiYAKAAAEAcBSAI1ASX//wBW/lcD7wXMEiYASAAAEAcBSAEtAAD//wBn/k4FoAWWEiYAKAAAEAcBWgJOAAD//wBW/lcD7wYgECYASAAAEAcBXAE4AAD//wCoAAAFIAb+EiYAKQAAEAcBXwGZAAD//wCOAAAD7gc+EiYASQAAEAcBXwDyAEAAAgAOAAAFuQWBABMAFwAAIREhESMRIzUzNTMVITUzFTMVIxEDNSEVBGb9Ab+amr8C/7qZmbr9AQKN/XMEAZrm5ubmmvv/Ay3U1AABAAoAAAPuBcwAIAAAAT4BMzIWFREjETQuASMiBhURIxEjNTM1MxUhFSEVFAYHAT06o32wp7UqYFV/mbSEhLQBLP7UBwEDWWpjr879VwKGcm80sJX9qgS2g5OTg5Q9ggoA////uAAAAoUHBhImACoAABAGAWLPAP///7gAAAKFBb0SJgDxAAAQBgFLzwD//wAMAAACMQacEiYAKgAAEAcBRv/ZAUn//wAMAAACMQVTEiYA8QAAEAYBRtkA////0gAAAmwG8xImACoAABAGAWTqAP///9IAAAJsBeYSJgDxAAAQBgFH9QD//wBc/lUBugWBEiYAKgAAEAYBSgwA//8AH/5VAX0FzBImAEoAABAGAUrPAP//AL0AAAF8BvESJgAqAAAQBwFIACcBJQABAMIAAAF2BDoAAwAAMxEzEcK0BDr7xv//AKr/7AVJBYEQJgAq7QAQBwArAeEAAP//AIn+VwMDBcwQJgBKAAAQBwBLAcYAAP//ACD/7APNBv4SJgArAAAQBwFfATcAAAAC/5n+VwIvBdMADAAWAAATIic1FzI2NREzERQGARUjJyMHIzUTM01NMj5FOLR4AWpp2wLoaOrM/lcJiwZIaASl+0CZigZuFKmpFAEOAP//AKj+TgU/BYESJgAsAAAQBwFaAd0AAP//AIr+TgQDBcwSJgBMAAAQBwFaAU4AAAABAIoAAAQDBDoACwAAIQEHESMRMxEBMwkBAzD+koS0tAHb0/5JAc4B7mz+fgQ6/fMCDf4v/ZcA//8AqAAABC8G8BImAC0AABAHAV4ArQAA//8AWwAAAgMHPhImAE0AABAGAV4TTv//AKj+TgQvBYESJgAtAAAQBwFaAYUAAP//AH7+TgFHBcwSJgBNAAAQBgFa/wD//wCoAAAELwWBEiYALQAAEAcBWwIVAAD//wCKAAACaQXMECYATQAAEAcBWwEkAEv//wCoAAAELwWBEiYALQAAEAcBSAHV/Y///wCKAAACkgXMECYATQAAEAcBSAFC/Y8AAQAUAAAELwWBAA0AAAEFESEVIREHNTcRMxElAmj+/wLI/HmUlL8BAQMdlf4UnAIaVZ5VAsn9pZQAAAEAEAAAAboFzAALAAAzEQc1NxEzETcVBxGKenq0fHwCHkSeRAMQ/VhIn0f9ev//AKgAAAUgBvASJgAvAAAQBwFeAhEAAP//AIwAAAPyBeQSJgBPBAAQBwB0AYQAAP//AKj+TgUgBYESJgAvAAAQBwFaAfwAAP//AIz+TgPyBE4SJgBPBAAQBwFaAVsAAP//AKgAAAUgBv4SJgAvAAAQBwFgAZMAAP//AIwAAAPyBdMSJgBPBAAQBwFFAPIAAP////4AAARQBYEQJgBPYgAQBwFQ/38AAAABAKX/7AU0BZUAJAAABSImJzcWMzI+ATURNCYjIg4BFREjEQMzFhUzNiQzMhIZARQOAQOtX6Q7f1pqSVUmnbF30Hm/BLgHBEgBD6P23E2qFEpKc25PoqwBQtXBaLJl/IUERAE9mmGBjv7+/ub+pd7jcQABAIz+VwPyBE4AIwAAASInNRcyNjURNC4BIyIGFREjETQnMx4CFzM+ATMyFhURFAYDAU0yPkU4KlxZgpa0BqoBAgMCAz6jebKleP5XCYsGSGgDGWt2NLKe/Y0DU70qBSw5T3Bdscz8qZeMAP//AGH/7AXXBpwSJgAwAAAQBwFGAdYBSf//AFb/7AQdBVMSJgBQAAAQBwFGAPQAAP//AGH/7AXXBvMSJgAwAAAQBwFkAecAAP//AFb/7AQdBeYSJgBQAAAQBwFHARAAAP//AGH/7AXXBvESJgAwAAAQBwFjAeIAAP//AFb/7AQiBeQSJgBQAAAQBwFMAQkAAAACAGH/9gemBYwAFAAgAAAhBiMgABEQACEyFyEVIREhFSERIRUlMjcRJiIjIgIREAAD50OP/r3+jwFwAUZraQOS/N0C5/0ZA0z7b1I0LEkP9f8BBwoBggFPAUwBeQuc/jya/hWckQQEVwT+4v71/vT+1gADAFb/7AcyBE4AGgAlACwAAAEUFjMyNjcXAiEgJwYhIgIREBIzIBc2ISARFSU0JiMiBhUQITI2AS4BIyIGBwQumpR1jRmeYf6o/u15fP7r7vv98gEZdX4BBAHd/D+Kn6KTASqkkAMHD5CHg5kGAfe6yl5ILf8At7cBIQERARcBGbGx/cEYJ9vQ1db+U9ABQKudr5n//wCoAAAFaAbwEiYAMwAAEAcBXgHhAAD//wCIAAACpgXkEiYAUwAAEAcAdAC2AAD//wCo/k4FaAWBEiYAMwAAEAcBWgIFAAD//wCB/k4CiAROEiYAUwAAEAYBWgIA//8AqAAABWgG/hImADMAABAHAWABZgAA//8AOAAAAs4F0xImAFMAABAGAUU4AP//AF3/7AT4By0SJgA0AAAQBwB0AeoBSf//ADn/7AO2BeQSJgBUAAAQBwB0ATkAAP//AF3/7AT4Bv4SJgA0AAAQBwFfAXIAAP//ADn/7AO2BdMSJgBUAAAQBwFEAKwAAP//AF3+TgT4BZYSJgA0AAAQBwB4AaYAAP//ADn+TgO2BEsSJgBUAAAQBwB4ANoAAP//AF3/7AT4Bv4SJgA0AAAQBwFgAXMAAP//ADn/7AO2BdMSJgBUAAAQBwFFAK0AAP//AC7+TgS0BYESJgA1AAAQBwB4AV4AAP//AB/+TgIzBSwQJgBVAAAQBgB4UAD//wAuAAAEtAb+EiYANQAAEAcBYAEhAAD//wAf//ADEQXMECYAVQAAEAcBWwHMAEsAAQAuAAAEtAWBAA8AAAERIRUhESMRITUhESE1IRUC0AEZ/ue+/ukBF/4cBIYE5f48mv15AoeaAcScnAAAAQAf//ACKgUsABwAAAEVFBYzMjcVBiMiNREjNTMRIzUzNzMVMxUjETMVAVAzPyREWV3YfX19hDV4yMjIAgT4Tj8OhRj1AR+DATCD8vKD/tCD//8Anv/sBSkHBhImADYAABAHAWIBlAAA//8Ahf/sA+sFvRImAFYAABAHAUsA9gAA//8Anv/sBSkGnBImADYAABAHAUYBnwFJ//8Ahf/sA+sFUxImAFYAABAHAUYA8AAA//8Anv/sBSkG8xImADYAABAHAWQBrgAA//8Ahf/sA+sF5hImAFYAABAHAUcBCwAA//8Anv/sBSkHPhImADYAABAHAUkBvwDL//8Ahf/sA+sGcxImAFYAABAHAUkBFAAA//8Anv/sBSkG8RImADYAABAHAWMBnQAA//8Ahf/sBB4F5BImAFYAABAHAUwBBQAA//8Anv5VBSkFgRAmADYAABAHAUoCIAAA//8Ahf5VBAUEOhImAFYAABAHAUoCVwAA//8ACQAAB4YG/hImADgAABAHAV8CeQAA/////QAABcwF0xImAFgAABAHAUQBlAAA//8ALQAABSkG/hImADoAABAHAV8BWwAA//8ABf5XA/wF0xImAFoAABAHAUQAtgAA//8ALQAABSkGshImADoAABAHAWEBaAAA//8AQQAABKMG8BImADsAABAHAV4BoAAA//8AUwAAA5oF5BImAFsAABAHAHQBNQAA//8AQQAABKMG8RImADsAABAHAUgBfAEl//8AUwAAA5oFzBImAFsAABAHAUgA/QAA//8AQQAABKMG/hImADsAABAHAWABOAAA//8AUwAAA5oF0xImAFsAABAHAUUAnAAAAAEAigAAAhEFygANAAAhIxE0NjMyFxUmIyIGFQE+tIKGSzQtI0U+BLSUggyJCEZc//8AXf5OBPgFlhImADQAABAHAVoB4AAA//8AOf5OA7YESxImAFQAABAHAVoBGAAA//8ALv5OBLQFgRImADUAABAHAVoBjQAA//8AH/5OAioFLBAmAFUAABAHAVoAhgAAAAEAAASxApYF0wAJAAABFSMnIwcjNRMzApZp2wLoaOrMBMUUqakUAQ4AAAEAAASxApYF0wAJAAABIwM1MxczNzMVAbbM6mjoAttpBLEBDhSpqRQAAAEAMwTUAlgFUwADAAABITUhAlj92wIlBNR/AAAB/90EsQJ3BeYACwAAASImJzMWMzI3Mw4BASmEthJ1HL26HXUVswSxqouZmY6nAAABAJwFIAFQBcwAAwAAEzUzFZy0BSCsrAACADMEkAIXBnMACwAXAAABFAYjIiY1NDYzMhYHNCYjIgYVFBYzMjYCF45kZI6OZGOPbE44OU5MOzpMBYJkjo5kZYyNZDhOTjg3UlEAAQBQ/lUBrgAAABMAAAEGIyImNTQ2NzMOAxUUFjMyNwGuP0xpaldEhRk0KxsxLTY9/nAbZlVGhCYOLTtGJyowGAAAAf/pBLECtgW9ABcAAAEiLgIjIgYHIz4CMzIeAjMyNzMOAQHsKlRORx83NglbCzBRPyxUTkUeZBFcEWQEsSUtJT45Zmk9JS0ld5R4AAIAFgSxAxkF5AAFAAsAABM1EzMVATM1EzMVARbZz/62/dnP/rYEsRQBHx3+6hQBHx3+6gABAAABwwRyAkwAAwAAETUhFQRyAcOJiQABAAABwwgAAkwAAwAAETUhFQgAAcOJiQABAH8DuAFIBYEACQAAEzU0NjczBhUzFX8lK3lfWQO4kmGTQ4l9wwAAAQB/A7gBSAWBAAkAAAEUBgcjNjUjNTMBSCYoe15YwwTwaY9AiHzFAAEAf/76AUgAwwAJAAAlFAYHIzY1IzUzAUgmKHteWMMzao5BiH7DAAABAH4DuAFHBYEACQAAARUjFBcjLgE9AQFBWF57KCYFgcV8iECRZ5EAAgBLA7gCXwWBAAkAEwAAATU0NjczBhUzFSE1NDY3MwYVMxUBlyQqel5Y/fIlK3lfWQO4kl+VQ4h+w5Jhk0OJfcMAAgBLA7gCXwWBAAkAEwAAARQGByM2NSM1MwUUBgcjNjUjNTMCXyIteV5Ywv61Jih7XljDBPBdkkmIfsORaY9AiH7DAAACAEv++gJfAMMACQATAAAlFAYHIzY1IzUzBRQGByM2NSM1MwJfIyx5XljC/rUmKHteWMMzX5NHiH7DkGqOQYh+wwADARYAAAbqANsAAwAHAAsAACE1MxUhNTMVITUzFQYowvy3wPy1w9vb29vb2wAAAf5gAAACYgWBAAMAACEjATP+9JQDcZEFgQACAHwCDQMKBTkACgARAAABFSM1ITUBMxEzFQMGBwMPASECjWz+WwGZeH3pCSLkIwoBPALFuLhRAiP93lIB/xgt/s4rCwAAAQC7Ab4BfgKaAAMAABM1MxW7wwG+3NwAAQB//k4BSP+eAAoAAAUUBgcjPgE1IzUzAUgsKHUtMVjDwVdrLzBWLpwAAQB8BBwBRQWBAAkAAAEUBgcjNjUjNTMBRSwodV5YwwUXV3UvZFqnAAEAggS7AUsGIAAJAAATNDY3MwYVMxUjgiwodV5YwwUlV3UvZFqnAAABAGoF+gISBvAABQAAASU1MxcVAaD+ys/ZBfrZHeIUAAEASAX6AfAG8AAFAAATNTczFQVI2c/+ygX6FOId2QAAAQAABfoClgb+AAkAAAEVIycjByM1NzMClmnbAuho6swGDhSLixTwAAEAAAX6ApYG/gAJAAABIyc1MxczNzMVAbbM6mjoAttpBfrvFYuLFQACAC0F+gJaBrIAAwAHAAABNTMVITUzFQG3o/3TpQX6uLi4uAAB/+kF+gK2BwYAFwAAASIuAiMiBgcjPgIzMh4CMzI3Mw4BAewqVE5HHzc2CVsLMFE/LFRORR5kEVwRZAX6JS0lPjlmaT0lLSV3lHgAAgAgBfoDDwbxAAUACwAAEzU3MxUFMzU3MxUFIMXP/sr9xc/+ygX6FOMd2hTjHdoAAf/oBfoCggbzAA0AAAEiJiczHgEzMjY3Mw4BATSFtRJ1EW1bW2sRdRW0BfqKbzU8PTRyhwAAAQAAAWUBUgBUAFwABgABAAAAAAAAAAAAAAAAAAQAAQAAAAAAAAAUACkAYgC2AQYBXQFrAYoBqgHMAeQB+AIFAhACHgJMAmICkALMAvIDIQNaA3UDvAP3BAkEIgQ2BEoEXQSUBQsFMQVoBZoFxAXbBfEGKAZABkwGawaHBpYGxwbjBxgHOwd/B6kH7ggBCCMIOQhqCIoIoQi4CMoI2QjrCQAJDQkeCWYJngnKCgEKLwpRCpkKwQrUCvELDQsZC1ULfwuoC+EMGAw4DHgMmAzDDNsNAw0jDUwNYg2XDaQN2A3+DgYOGg5aDpMO0Q77Dw8Pbw+BD9sQHhBGEFYQXhC6EMgQ7hENEToRcRGCEbERzRHVEfQSCRIvElUSZRJ1EoUSuxLHEtMS3xLrEvcTAxMsEzgTRBNQE1wTaBNzE34TiROUE8gT1BPgE+wT+BQEFBAUMhR1FIEUjRSZFKUUsRTZFSEVLRU5FUUVURVdFWkVxRXRFd0V6RX1FgEWDBYXFiIWLRZtFnkWhRaRFp0WqRa1Fs8XCxcXFyMXLxc7F0cXfBeIF5QXoBesF7gXxBfQF9wX6Bf0GAAYDBgYGCQYMBg8GEgYUBiQGJwYqBi0GMAYzBjYGOQY8Bj8GQgZFBkgGSwZOBlEGVAZXBloGXQZgBmlGdYZ4RnsGfgaAxoOGhkaJBovGjsaRxpTGl8aaxqSGp4aqhrGGtIa3RrpGvQbABsMGxgbJBtBG1gbZBtwG3wbiBuUG6AbrBvlHBscJxwzHD8cSxxXHGMcnBzmHPIc/h0KHRUdIR0sHTgdRB1QHVwdaB10HYAdjB2YHaMdrx27HdkeAh4OHhoeJh4yHj4eSh5WHmIebh56HoYekh6eHqoeth7CHs4e2h7mHvIe/h8KHxYfLh86H0YfUh9eH3MfiB+WH64fuh/gIAEgJyBBIE0gWSBtIIEglSCpIMog7CENISQhMSFUIWAhdSGJIZ0hrSG9IdEh5SH3Ih0iNSJQAAEAAAACGZk7H+HSXw889QAfCAAAAAAAyED5mgAAAADdey4W+6b9kwpqB9cAAAAIAAIAAAAAAAAGAADNAjkAAAI5ALkC1wBXBHMACQRzABYHHQBJBVYASAGHAGgCqgB/AqoADAMdACEErABkAjkAuAKqAFsCOQC7AjkAAARzAFAEcwCcBHMAZwRzAE4EcwAvBHMAUgRzAGgEcwBpBHMAWQRzAGACOQC7AjkAuASsAGUErABkBKwAZQRzAFQIHwChBVYABAVWAKgFxwBoBccAqAVWAKgE4wCoBjkAZwXHAKgCOQC9BAAAIAVWAKgEcwCoBqoAqAXHAKgGOQBhBVYAqAY5AGEFxwCoBVYAXQTjAC4FxwCeBVYACQeNAAkFVgAuBVYALQTjAEECOQCSAjkAAAI5ABADwQAKBHP/4QKqAGoEcwBXBHMAhAQAAFcEcwBWBHMAVwI5AB0EcwBWBHMAjgHHAIkBx//OBAAAigHHAIoGqgCIBHMAiARzAFYEcwCEBHMAVgKqAIgEAAA5AjkAHwRzAIUEAAAHBcf//QQAABcEAAAFBAAAUwKsACICFAC3AqwAIgSsAFwCOQAAAqoA8gRzAIcEcwA6BHMAcQRz//4CFAC3BHMAcwKqAC0F5QAfAvYAGgRzAFMErABkAqoAWwXlAB8Ea//vAzMAegRkAEECqgApAqoAGwKqAEgEnACMBEwAUAKqAPMCqgB3AqoAUALsABsEcwBTBqwAOAasADgGrABJBOMAgwVWAAQFVgAEBVYABAVWAAQFVgAEBVYABAgAABgFxwBoBVYAqAVWAKgFVgCoBVYAqAI5AAkCOQCOAjn/0gI5AAcFxwAOBccAqAY5AGEGOQBhBjkAYQY5AGEGOQBhBKwAjgY5AEcFxwCeBccAngXHAJ4FxwCeBVYALQVWAKgE4wCOBHMAVwRzAFcEcwBXBHMAVwRzAFcEcwBXBx0AQgQAAFcEcwBXBHMAVwRzAFcEcwBXAjkACgI5AIcCOf/TAjkACARzAFYEcwCMBHMAVgRzAFYEcwBWBHMAVgRzAFYEZABBBOMALARzAIsEcwCLBHMAiwRzAIsEAAAFBHMAigQAAAUFVgAEBHMAVwVWAAQEcwBXBVYABARzAFcFxwBoBAAAVwXHAGgEAABXBccAaAQAAFcFxwBoBAAAVwXHAKgE6wBWBccADgRzAFYFVgCoBHMAVwVWAKgEcwBXBVYAqARzAFcFVgCoBHMAVwVWAKgEcwBXBjkAZwRzAFYGOQBnBHMAVgY5AGcEcwBWBjkAZwRzAFYFxwCoBHMAjgXHAA4EcwAKAjn/uAI5/7gCOQAMAjkADAI5/9ICOf/SAjkAXAHHAB8COQC9AjkAwgXhAKoDjQCJBAAAIAHH/5kFVgCoBAAAigQAAIoEcwCoAccAWwRzAKgBxwB+BHMAqAJVAIoEcwCoAqwAigRzABQBxwAQBccAqARzAIwFxwCoBHMAjAXHAKgEcwCMBNX//gXJAKUEcwCMBjkAYQRzAFYGOQBhBHMAVgY5AGEEcwBWCAAAYQeNAFYFxwCoAqoAiAXHAKgCqgCBBccAqAKqADgFVgBdBAAAOQVWAF0EAAA5BVYAXQQAADkFVgBdBAAAOQTjAC4COQAfBOMALgMAAB8E4wAuAjkAHwXHAJ4EcwCFBccAngRzAIUFxwCeBHMAhQXHAJ4EcwCFBccAngRzAIUFxwCeBHMAhQeNAAkFx//9BVYALQQAAAUFVgAtBOMAQQQAAFME4wBBBAAAUwTjAEEEAABTAccAigVWAF0EAAA5BOMALgI5AB8CqgAAAqoAAAKqADMCqv/dAqoAnAKqADMCqgBQAqr/6QKqABYEcwAACAAAAAHHAH8BxwB/AccAfwHHAH4CqgBLAqoASwKqAEsIAAEWAVb+YANwAHwCOQC7AqoAfwHHAHwBxwCCAloAagJaAEgCmAAAApgAAAKHAC0CoP/pAy8AIAJI/+gAAQAABz7+TgBDCrT7pvp6CmoAAQAAAAAAAAAAAAAAAAAAAWUAAwSjAZAABQAABZoFMwAAARsFmgUzAAAD0QBmAhIIBQILBgQCAgICAgSAAAAPAAAAAAAAAAAAAAAAMUFTQwBAACAgJgXT/lEBMwc+AbIAAACTAAAAAAQ6BYEAAAAgACwAAAACAAAAAwAAABQAAwABAAAAFAAEAEgAAAAOAAgAAgAGAH4BfwIbIBQgHiAm//8AAAAgAKACGCATIBggJv///+H/wP8o4TrhN+EwAAEAAAAAAAAAAAAAAAAAAAAAAAAABgAAAAMAAAAAAAD/vQCWAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADAAgAAgARAAH//wADAAEAAAAMAAAAAAAAAAIAAgAAAUMAAQFNAVYAAQABAAAACgAcAB4AAURGTFQACAAEAAAAAP//AAAAAAAAAAEAAAAKAEQARgAHREZMVAAsYm9wbwA2Y29wdAA2Y3lybAA2Z3JlawA2aGVicgA2bGF0bgA2AAQAAAAA//8AAAAAAAAAAAAA";
+
+    let confirmedText = '';
+    let partialText = '';
+    let modelReady = false;
+    let running = false;
+    let isTranscribing = false;
+
+    // ---------------------------------------------------------------------
+    // Persistență — window.storage e API-ul de stocare al artefactelor
+    // Claude (persistă între sesiuni). NU e localStorage (interzis explicit
+    // în artefacte). Dacă rulezi acest fișier în afara Claude, vezi nota din
+    // antetul fișierului.
+    // ---------------------------------------------------------------------
+    async function loadSavedTranscript() {
+      try {
+        const res = await window.storage.get('vocero_transcript');
+        if (res && typeof res.value === 'string') {
+          confirmedText = res.value;
+        }
+      } catch (e) { /* nimic salvat încă, sau storage indisponibil aici */ }
+      renderTranscript();
+    }
+    async function saveTranscript() {
+      try { await window.storage.set('vocero_transcript', confirmedText); }
+      catch (e) { /* storage indisponibil în acest context — vezi antetul fișierului */ }
+    }
+
+    async function loadTheme() {
+      let theme = null;
+      try {
+        const res = await window.storage.get('vocero_theme');
+        theme = res ? res.value : null;
+      } catch (e) {
+        if (window.matchMedia('(prefers-color-scheme: dark)').matches) theme = 'dark';
+      }
+      if (theme === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+    }
+    els.themeToggle.addEventListener('click', async () => {
+      const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+      const next = isDark ? 'light' : 'dark';
+      if (next === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+      else document.documentElement.removeAttribute('data-theme');
+      try { await window.storage.set('vocero_theme', next); } catch (e) {}
+    });
+
+    // ---------------------------------------------------------------------
+    // Worker dedicat (creat dintr-un Blob, ca totul să rămână într-un singur
+    // fișier HTML) — încarcă Whisper prin transformers.js și rulează
+    // inferența departe de firul principal, ca interfața să nu înghețe.
+    // ---------------------------------------------------------------------
+    const workerSource = `
+      import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.2.0';
+      env.allowLocalModels = false;
+
+      let transcriber = null;
+
+      self.onmessage = async (e) => {
+        const { type, audio, id } = e.data;
+
+        if (type === 'load') {
+          try {
+            transcriber = await pipeline('automatic-speech-recognition', '${MODEL_ID}', {
+              progress_callback: (p) => self.postMessage({ type: 'progress', data: p }),
+            });
+            self.postMessage({ type: 'ready' });
+          } catch (err) {
+            self.postMessage({ type: 'error', message: String(err && err.message || err) });
+          }
+          return;
+        }
+
+        if (type === 'transcribe') {
+          try {
+            const result = await transcriber(audio, { language: 'romanian', task: 'transcribe' });
+            self.postMessage({ type: 'result', id, text: (result && result.text) || '' });
+          } catch (err) {
+            self.postMessage({ type: 'result', id, text: '', error: String(err && err.message || err) });
+          }
+        }
+      };
+    `;
+    const worker = (() => {
+      try {
+        const w = new Worker(
+          URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' })),
+          { type: 'module' }
+        );
+        return w;
+      } catch (e) {
+        console.error('Crearea Web Worker-ului a eșuat:', e);
+        return null;
+      }
+    })();
+
+    const pending = new Map();
+    let reqId = 0;
+
+    if (!worker) {
+      // Contextul curent nu permite crearea unui Web Worker de tip modul
+      // (ex: sandbox-ul unei previzualizări). Restul aplicației (editare,
+      // Șterge, Copiază, export TXT/PDF, temă) rămâne funcțional — doar
+      // recunoașterea vocală e indisponibilă aici.
+      setStatus('Recunoașterea vocală nu poate porni în acest context (Web Worker blocat). Deschide fișierul găzduit separat — vezi nota din antetul codului.', true);
+    } else {
+      worker.onerror = (event) => {
+        setStatus('Motorul de recunoaștere a eșuat: ' + (event.message || 'eroare necunoscută în worker') + '. Vezi nota din antetul codului despre găzduirea în afara previzualizării.', true);
+        console.error('Eroare worker:', event);
+        event.preventDefault();
+      };
+
+      worker.onmessage = (e) => {
+        const msg = e.data;
+        if (msg.type === 'ready') {
+          modelReady = true;
+          els.btnStart.disabled = false;
+          setStatus('Model încărcat — apasă Începe transcrierea.');
+        } else if (msg.type === 'progress') {
+          const p = msg.data;
+          if (p && p.status === 'progress' && typeof p.progress === 'number') {
+            setStatus(`Se descarcă modelul (o singură dată)… ${Math.round(p.progress)}%`);
+          } else if (p && p.status === 'ready') {
+            setStatus('Se pregătește modelul…');
+          }
+        } else if (msg.type === 'error') {
+          setStatus('Nu am putut încărca modelul: ' + msg.message, true);
+        } else if (msg.type === 'result') {
+          const resolver = pending.get(msg.id);
+          if (resolver) { resolver(msg); pending.delete(msg.id); }
+        }
+      };
+
+      worker.postMessage({ type: 'load' });
+
+      // Dacă modelul nu răspunde deloc într-un timp rezonabil, cel mai
+      // probabil ceva din context (nu din cod) blochează accesul la CDN
+      // extern — anunță clar, în loc să lase "Se încarcă…" agățat la nesfârșit.
+      setTimeout(() => {
+        if (!modelReady) {
+          setStatus('Modelul tot nu s-a încărcat după 25s — foarte probabil acest context blochează accesul la CDN extern sau la Web Worker. Încearcă fișierul găzduit separat (HTTPS), în afara previzualizării.', true);
+        }
+      }, 25000);
+    }
+
+    function transcribeChunk(float32Audio) {
+      if (!worker) return Promise.resolve({ text: '', error: 'worker indisponibil' });
+      return new Promise((resolve) => {
+        const id = ++reqId;
+        pending.set(id, resolve);
+        const copy = new Float32Array(float32Audio);
+        worker.postMessage({ type: 'transcribe', audio: copy, id }, [copy.buffer]);
+      });
+    }
+
+    // ---------------------------------------------------------------------
+    // Osciloscopul (elementul semnătură) — desenat din energia reală a
+    // microfonului, nu decorativ. Dublează și rolul de indicator "microfon
+    // activ" cerut explicit.
+    // ---------------------------------------------------------------------
+    const waveCtx = els.wave.getContext('2d');
+    let waveHistory = new Array(56).fill(0);
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    function fitCanvas() {
+      const dpr = window.devicePixelRatio || 1;
+      const rect = els.wave.getBoundingClientRect();
+      els.wave.width = Math.max(1, rect.width * dpr);
+      els.wave.height = Math.max(1, rect.height * dpr);
+      waveCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener('resize', fitCanvas);
+
+    function styleColor(varName) {
+      return getComputedStyle(document.documentElement).getPropertyValue(varName).trim();
+    }
+
+    function drawWave() {
+      const rect = els.wave.getBoundingClientRect();
+      const w = rect.width, h = rect.height;
+      waveCtx.clearRect(0, 0, w, h);
+      const brass = styleColor('--brass');
+      const signal = styleColor('--signal');
+      const barW = w / waveHistory.length;
+      waveHistory.forEach((amp, i) => {
+        const barH = Math.max(2, Math.min(h - 4, amp * h * 7));
+        waveCtx.fillStyle = amp > 0.09 ? signal : brass;
+        waveCtx.fillRect(i * barW, (h - barH) / 2, Math.max(1.5, barW * 0.55), barH);
+      });
+      if (!reduceMotion) requestAnimationFrame(drawWave);
+    }
+
+    // ---------------------------------------------------------------------
+    // Captură audio + reeșantionare la 16 kHz (formatul cerut de Whisper)
+    // ---------------------------------------------------------------------
+    let audioCtx, sourceNode, processorNode, mediaStream;
+    let sampleBuffer = [];
+    let silenceMs = 0;
+    let lastProcessTime = 0;
+
+    function resampleTo16k(buf, inputRate) {
+      if (inputRate === TARGET_SAMPLE_RATE) return buf;
+      const ratio = inputRate / TARGET_SAMPLE_RATE;
+      const outLen = Math.round(buf.length / ratio);
+      const out = new Float32Array(outLen);
+      for (let i = 0; i < outLen; i++) {
+        const srcPos = i * ratio;
+        const i0 = Math.floor(srcPos);
+        const i1 = Math.min(i0 + 1, buf.length - 1);
+        const frac = srcPos - i0;
+        out[i] = buf[i0] * (1 - frac) + buf[i1] * frac;
+      }
+      return out;
+    }
+
+    async function startListening() {
+      if (!navigator.mediaDevices || !window.isSecureContext) {
+        setStatus('Acest context nu permite acces la microfon (necesită HTTPS). Vezi notele din cod.', true);
+        return;
+      }
+      mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      sourceNode = audioCtx.createMediaStreamSource(mediaStream);
+      processorNode = audioCtx.createScriptProcessor(4096, 1, 1);
+
+      sampleBuffer = [];
+      silenceMs = 0;
+      lastProcessTime = performance.now();
+
+      processorNode.onaudioprocess = (event) => {
+        const input = event.inputBuffer.getChannelData(0);
+        const resampled = resampleTo16k(input, audioCtx.sampleRate);
+
+        let energy = 0;
+        for (let i = 0; i < resampled.length; i++) energy += Math.abs(resampled[i]);
+        const avgEnergy = energy / resampled.length;
+        pushWave(avgEnergy);
+
+        const chunkMs = (resampled.length / TARGET_SAMPLE_RATE) * 1000;
+        silenceMs = avgEnergy < SILENCE_THRESHOLD ? silenceMs + chunkMs : 0;
+
+        for (let i = 0; i < resampled.length; i++) sampleBuffer.push(resampled[i]);
+        maybeProcess();
+      };
+
+      sourceNode.connect(processorNode);
+      processorNode.connect(audioCtx.destination);
+
+      running = true;
+      setMicState(true);
+    }
+
+    function pushWave(amp) { waveHistory.push(amp); waveHistory.shift(); }
+
+    async function maybeProcess() {
+      if (isTranscribing) return;
+      const bufferedMs = (sampleBuffer.length / TARGET_SAMPLE_RATE) * 1000;
+      const now = performance.now();
+
+      const shouldFinalize = silenceMs >= SILENCE_TO_FINALIZE_MS && bufferedMs > MIN_SEGMENT_MS;
+      const shouldForce = bufferedMs > MAX_SEGMENT_MS;
+      const shouldPartial = !shouldFinalize && !shouldForce &&
+        bufferedMs > MIN_SEGMENT_MS && (now - lastProcessTime) > PARTIAL_INTERVAL_MS;
+
+      if (!shouldFinalize && !shouldForce && !shouldPartial) return;
+
+      isTranscribing = true;
+      const snapshot = new Float32Array(sampleBuffer);
+      lastProcessTime = performance.now();
+
+      const { text, error } = await transcribeChunk(snapshot);
+      if (error) setStatus('Eroare la transcriere: ' + error, true);
+
+      if (shouldFinalize || shouldForce) {
+        if (text && text.trim()) {
+          confirmedText = (confirmedText + ' ' + text.trim()).trim();
+        }
+        partialText = '';
+        sampleBuffer = [];
+        silenceMs = 0;
+        renderTranscript();
+        saveTranscript();
+      } else if (text && text.trim()) {
+        partialText = text.trim();
+        renderTranscript();
+      }
+      isTranscribing = false;
+    }
+
+    function stopListening() {
+      running = false;
+      if (processorNode) { processorNode.disconnect(); processorNode.onaudioprocess = null; }
+      if (sourceNode) sourceNode.disconnect();
+      if (audioCtx) audioCtx.close();
+      if (mediaStream) mediaStream.getTracks().forEach(t => t.stop());
+      waveHistory = waveHistory.map(() => 0);
+      setMicState(false);
+    }
+
+    function setMicState(active) {
+      els.micLabel.textContent = active ? 'microfon activ — se ascultă' : 'microfon oprit';
+      els.eyebrow.classList.toggle('live', active);
+      els.eyebrowText.textContent = active ? 'în direct' : (modelReady ? 'gata' : 'pregătire');
+      els.btnStart.disabled = active || !modelReady;
+      els.btnStop.disabled = !active;
+    }
+
+    // ---------------------------------------------------------------------
+    // Afișare text: confirmat (normal) + provizoriu (italic, estompat) —
+    // aceeași convenție ca în versiunea nativă Android.
+    // ---------------------------------------------------------------------
+    function renderTranscript() {
+      const hasText = (confirmedText + partialText).trim().length > 0;
+      els.transcript.classList.toggle('is-empty', !hasText);
+      els.transcript.innerHTML = '';
+      if (confirmedText) {
+        els.transcript.appendChild(document.createTextNode(confirmedText));
+      }
+      if (partialText) {
+        if (confirmedText) els.transcript.appendChild(document.createTextNode(' '));
+        const span = document.createElement('span');
+        span.className = 'partial';
+        span.textContent = partialText;
+        els.transcript.appendChild(span);
+      }
+    }
+
+    // Editare manuală: permisă doar cât timp NU se ascultă activ (evită
+    // conflictul dintre editarea utilizatorului și actualizările live).
+    els.transcript.addEventListener('input', () => {
+      if (running) { renderTranscript(); return; } // ignoră editarea cât timp ascultăm
+      confirmedText = els.transcript.textContent;
+      partialText = '';
+      saveTranscript();
+    });
+
+    function setStatus(msg, isError) {
+      els.statusLine.textContent = msg;
+      els.statusLine.classList.toggle('error', !!isError);
+    }
+
+    // ---------------------------------------------------------------------
+    // Butoane
+    // ---------------------------------------------------------------------
+    els.btnStart.addEventListener('click', async () => {
+      setStatus('');
+      try { await startListening(); }
+      catch (e) { setStatus('Nu am putut porni microfonul: ' + (e && e.message || e), true); }
+    });
+    els.btnStop.addEventListener('click', stopListening);
+
+    els.btnClear.addEventListener('click', () => {
+      if (confirm('Ștergi tot textul? Această acțiune nu poate fi anulată.')) {
+        confirmedText = ''; partialText = '';
+        renderTranscript();
+        saveTranscript();
+      }
+    });
+
+    els.btnCopy.addEventListener('click', async () => {
+      const text = (confirmedText + ' ' + partialText).trim();
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch (e) {
+        const range = document.createRange();
+        range.selectNodeContents(els.transcript);
+        const sel = window.getSelection();
+        sel.removeAllRanges(); sel.addRange(range);
+        document.execCommand('copy');
+        sel.removeAllRanges();
+      }
+      setStatus('Text copiat în clipboard.');
+    });
+
+    function timestampName(ext) {
+      const d = new Date();
+      const p = n => String(n).padStart(2, '0');
+      return `transcriere_${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.${ext}`;
+    }
+
+    els.btnExportTxt.addEventListener('click', () => {
+      const text = (confirmedText + ' ' + partialText).trim();
+      const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = timestampName('txt');
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    });
+
+    els.btnExportPdf.addEventListener('click', () => {
+      const text = (confirmedText + ' ' + partialText).trim();
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+
+      // Fără acest pas, jsPDF ar folosi fontul implicit (Helvetica), care nu
+      // are glifele ă/â/î/ș/ț — diacriticele ar apărea greșit sau lipsă.
+      doc.addFileToVFS('LiberationSans.ttf', ROMANIAN_FONT_BASE64);
+      doc.addFont('LiberationSans.ttf', 'LiberationSans', 'normal');
+      doc.setFont('LiberationSans');
+
+      const marginX = 15, marginY = 20, maxWidth = 180, lineHeight = 7, pageHeight = 297;
+      const lines = doc.splitTextToSize(text || ' ', maxWidth);
+      let y = marginY;
+      lines.forEach(line => {
+        if (y > pageHeight - marginY) { doc.addPage(); y = marginY; }
+        doc.text(line, marginX, y);
+        y += lineHeight;
+      });
+      doc.save(timestampName('pdf'));
+    });
+
+    // ---------------------------------------------------------------------
+    // Pornire
+    // ---------------------------------------------------------------------
+    fitCanvas();
+    drawWave();
+    loadTheme();
+    loadSavedTranscript();
+    setMicState(false);
+    window.addEventListener('beforeunload', saveTranscript);
+  </script>
+</body>
+</html>
